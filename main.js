@@ -11,6 +11,8 @@ class iCloud extends EventEmitter {
     var self = this;
     // LoggedIn is false because we can't be sure that the session is valid
     self.loggedIn = false;
+    // enable push initially
+    self.enablePush = true;
     // If the session argument is a string, it will be interpreted as a file path and the file will be read
     if (typeof session === "string") {
       // Set instances's sessionFile key to use it later as path
@@ -65,8 +67,8 @@ class iCloud extends EventEmitter {
             };
           },
           timezone: "US/Pacific",
-          clientBuildNumber: "17DProject78",
-          clientMasteringNumber: "17D68",
+          clientBuildNumber: "2018Project35",
+          clientMasteringNumber: "2018B29",
           defaultHeaders: {
             'Referer': 'https://www.icloud.com/',
             'Content-Type': 'text/plain',
@@ -109,14 +111,22 @@ class iCloud extends EventEmitter {
 
       // Now, validate the session with checking for important aspects that show that the session can be used to get data (e.g. there need to be a token, some cookies and account info)
       self.loggedIn = (function() {
-        //console.log(self.auth.cookies.length > 0, !!self.auth.token, self.account != {}, self.username === username);
-        return (self.auth.cookies.length > 0 && self.auth.token && self.account != {} && self.username === username);
+        //console.log(self.auth.cookies.length > 0, !!self.auth.token, Object.keys(self.account).length > 0, self.username === username);
+        return ((self.auth.cookies.length > 0) && (self.auth.token && Object.keys(self.account).length > 0) && (username ? (self.username === username) : false));
       })();
+
 
       self.cookiesValid = (function() {
         const timestamp = new Date().getTime();
         // Get list of cookies, represented to a boolean value wether the cookie is expired or no
-        const cookiesExpired = self.auth.cookies.map(cookie => new Date(cookie.Expires).getTime() - timestamp < 0);
+        // ignore cookie wich is expiring in 1970 --> so no extra code auth, when starting app
+        const cookiesExpired = self.auth.cookies.map(function (cookie) {
+          if ('X-APPLE-WEBAUTH-HSA-LOGIN' in cookie && 'Expires' in cookie) {
+            return false;
+          } else {
+            return new Date(cookie.Expires).getTime() - timestamp < 0;
+          }
+        });
         // If no cookie is expired, the array contains just 'false' keys
         // Return wether there is no expired cookie (true)
         return cookiesExpired.indexOf(true) === -1;
@@ -147,6 +157,13 @@ class iCloud extends EventEmitter {
         self.login(self.username, self.password, function(err) {
           if (err) {
             // If an error ocurs, fire an 'error' event
+
+            // handle non-standard errors
+            if (err.error) {
+                return self.emit("err", err)
+            }
+
+            // otherwise, generic handling
             return self.emit("err", {
               error: "Account is broken or password and username are invalid",
               errorCode: 7
@@ -271,7 +288,13 @@ class iCloud extends EventEmitter {
       callback(null, result);
     });
   }
-  initPush(callback = function() {}) {
+  initPush(callback = function () { }) {
+    // breaks the callback loop if we decide to disable push
+    if (!this.enablePush) {
+      this.enablePush = true;
+      return;
+    }
+
     var self = this;
     self.Setup.registerTopics(self, function(err, result) {
       if (err) return console.error(err);
@@ -294,7 +317,7 @@ class iCloud extends EventEmitter {
           error: "Push token is expired. Getting new one...",
           errorCode: 22
         });
-        return self.Setup.getPushToken(self.push.topics, self.push.ttl, self.account.dsInfo.dsid, cookiesToStr(self.auth.cookies), self.clientId, function(err, token, url, cookies) {
+        return self.Setup.getPushToken(self, cookiesToStr(self.auth.cookies), function(err, token, url, cookies) {
           if (err) return callback(err);
           // Got push token.
           self.push.token = token;
@@ -312,6 +335,11 @@ class iCloud extends EventEmitter {
       self.initPush(callback);
     });
   }
+
+  deactivatePush() {
+    this.enablePush = false;
+  }
+
   exportSession() {
     // Export session as object
     return {
@@ -330,7 +358,7 @@ class iCloud extends EventEmitter {
   saveSession(file = this.sessionFile) {
     // If file argument is not given, try to use the source the session was read from (Only possible if given)
     if (file) {
-      fs.writeFile(file, JSON.stringify(this.exportSession(), null, 2), function(err) {
+      fs.writeFile(file, JSON.stringify(this.exportSession(), null, 2), (err) => {
         if (err) return this.emit("error", err);
       });
     }

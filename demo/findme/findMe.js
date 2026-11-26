@@ -11,5 +11,5 @@ const promptiCloud = require("../prompt-credentials");
   catch (e) {
     console.error(e);
   }
-  //console.log(devices);
+  console.log(devices);
 })();
